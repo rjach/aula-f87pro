@@ -8,11 +8,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from f87pro.audio import BAND_COUNT, AudioLevels
 from f87pro.layout import KEY_POSITIONS
-from f87pro.sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, WaterfallTheme
+from f87pro.sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, VoltageTheme, WaterfallTheme
 from f87pro.themes import THEMES
 
 WINDOW = 1 / 60
-SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme)
+SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme, VoltageTheme)
 
 
 def _levels(loudness, bass=None, rest=None):
@@ -75,7 +75,7 @@ def test_silence_hands_the_board_back(cls):
     assert theme.presence < 0.1
 
 
-@pytest.mark.parametrize("cls", (BlazeTheme, CoreTheme))
+@pytest.mark.parametrize("cls", (BlazeTheme, CoreTheme, VoltageTheme))
 def test_louder_bass_lights_more_of_the_board(cls):
     loud, quiet = cls(), cls()
     elapsed = _feed(loud, _levels(0.3), 0.0, 2.0)
@@ -187,3 +187,33 @@ def test_core_fires_a_shockwave_on_a_snare_without_bass():
         pass
     _feed(theme, snare, elapsed, WINDOW * 3)
     assert theme._shocks
+
+
+def test_voltage_beats_strike_lightning():
+    theme = VoltageTheme()
+    elapsed = _feed(theme, _levels(0.2, bass=0.05, rest=0.1), 0.0, 1.0)
+    theme._strikes.clear()
+    _feed(theme, _levels(0.3, bass=0.6, rest=0.1), elapsed, WINDOW * 2)
+    assert theme._strikes
+
+
+def test_voltage_arcs_speed_up_with_loudness():
+    # Loudness is relative to the recent peak, so settle on one level and
+    # then compare holding it against dropping to a whisper.
+    def phase_gained(level):
+        theme = VoltageTheme()
+        elapsed = _feed(theme, _levels(0.3), 0.0, 2.0)
+        start = theme._phase
+        _feed(theme, _levels(level), elapsed, 1.0)
+        return theme._phase - start
+    assert phase_gained(0.3) > phase_gained(0.02) * 1.2
+
+
+@pytest.mark.parametrize("band_range", (range(0, 3), range(3, 8), range(8, BAND_COUNT)))
+def test_voltage_reacts_to_every_part_of_the_spectrum(band_range):
+    def frame_after(level):
+        theme = VoltageTheme()
+        bands = tuple(level if index in band_range else 0.05 for index in range(BAND_COUNT))
+        elapsed = _feed(theme, AudioLevels(0.3, bands), 0.0, 2.0)
+        return _frame(theme, elapsed)
+    assert frame_after(0.7) != frame_after(0.05)
