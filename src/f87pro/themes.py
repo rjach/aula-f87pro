@@ -13,7 +13,7 @@ from typing import Dict, List, Tuple
 from .layout import BOARD_WIDTH_UNITS, PIXEL_COLUMNS, physical_x, pixel_columns
 from .simulation import ForgeTheme, SandfallTheme
 from .sound import PulseTheme
-from .sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, WaterfallTheme
+from .sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, VoltageTheme, WaterfallTheme
 # Re-exported: the contract and helpers used to live here, and callers still
 # import them from this module.
 from .theme_base import (  # noqa: F401
@@ -465,57 +465,6 @@ class MatrixTheme(Theme):
         # Never fall below the resting glow, so no key looks dead.
         return tuple(max(self._FLOOR_COLOR[i], int(base[i] * (0.25 + decay * 0.75)))
                      for i in range(3))
-
-
-class VoltageTheme(Theme):
-    """Electric arcs cracking across a dark blue field."""
-
-    name = "voltage"
-    description = "Electric white-blue arcs cracking across a dark field"
-    frames_per_second = 45
-
-    _FIELD = hex_to_rgb("#04122e")
-    _ARC = hex_to_rgb("#7fdcff")
-    _CORE = hex_to_rgb("#ffffff")
-
-    _ARC_COUNT = 3
-    _ARC_SPEED = 1.9
-    _ARC_WIDTH = 0.62          # in key widths
-    _CRACKLE_SPEED = 17.0
-    _GLOW = 0.30
-
-    def _arc_column(self, index: int, row: int, elapsed: float) -> float:
-        """Column this arc occupies at this row, zig-zagging as it descends."""
-        phase = elapsed * self._ARC_SPEED + index * 2.1
-        sweep = (math.sin(phase) * 0.5 + 0.5) * (KEYBOARD_COLUMNS - 1)
-        # The lateral kink per row is what makes it read as a jagged arc
-        # rather than a straight moving line.
-        kink = math.sin(row * 2.4 + phase * 2.7 + index) * 1.9
-        return sweep + kink
-
-    def color_at(self, row: int, column: int, elapsed: float) -> RGB:
-        intensity = 0.0
-        for index in range(self._ARC_COUNT):
-            distance = abs(column - self._arc_column(index, row, elapsed))
-            intensity += math.exp(
-                -(distance * distance) / (2 * self._ARC_WIDTH * self._ARC_WIDTH)
-            )
-
-        # High-frequency crackle so the arcs flicker like real discharge.
-        crackle = 0.75 + 0.25 * math.sin(
-            elapsed * self._CRACKLE_SPEED + _stable_jitter(row, column) * _FULL_TURN
-        )
-        intensity = min(1.0, intensity * crackle)
-
-        color = tuple(
-            int(_lerp(self._FIELD[i], self._ARC[i], min(1.0, intensity * 1.4)))
-            for i in range(3)
-        )
-        if intensity > 0.75:
-            core = (intensity - 0.75) / 0.25
-            color = tuple(int(_lerp(color[i], self._CORE[i], core)) for i in range(3))
-
-        return scale_brightness(color, self._GLOW + 0.7 + intensity * 0.3)
 
 
 class SupernovaTheme(Theme):

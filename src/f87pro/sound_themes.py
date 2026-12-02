@@ -2,7 +2,8 @@
 More sound-reactive themes, built on `sound.AudioTheme`.
 
 Each one reads the same tracked spectrum as `pulse` but draws it as a
-different picture: fire, a scrolling spectrogram, rain, and a reactor core.
+different picture: fire, a scrolling spectrogram, rain, a reactor core and
+electric arcs.
 All of them drive one scene from inputs blended by `presence`, so the idle
 show and the music are the same world and the hand-over has no seam.
 """
@@ -14,6 +15,7 @@ from .layout import BOARD_WIDTH_UNITS, PIXEL_COLUMNS, physical_x
 from .simulation import FIRE_RAMP, _mix, _Spark, add_spark_light, move_sparks
 from .sound import (
     BASS_BANDS,
+    MID_BANDS,
     TREBLE_BANDS,
     AudioTheme,
     _add_light,
@@ -22,7 +24,10 @@ from .sound import (
     _Wave,
 )
 from .theme_base import (
+    KEYBOARD_COLUMNS,
     KEYBOARD_ROWS,
+    _FULL_TURN,
+    _lerp,
     RGB,
     _stable_jitter,
     hex_to_rgb,
@@ -648,3 +653,157 @@ class CoreTheme(AudioTheme):
         whiten = self._CORE_WHITEN_COOL + (self._CORE_WHITEN_HOT - self._CORE_WHITEN_COOL) * self._temperature
         centre = math.exp(-(radius / max(self._CORE_MIN, 0.05)) ** 2)
         return _mix(_hue_color(wheel), _WHITE, whiten * (0.4 + 0.6 * centre))
+
+
+# --------------------------------------------------------------------------
+# voltage
+# --------------------------------------------------------------------------
+
+class _Strike:
+    """A lightning bolt from the top row to the bottom, fading out."""
+
+    __slots__ = ("column", "seed", "age", "strength")
+
+    def __init__(self, column: float, seed: float, strength: float):
+        self.column = column
+        self.seed = seed
+        self.age = 0.0
+        self.strength = strength
+
+
+class VoltageTheme(AudioTheme):
+    """
+    Electric arcs cracking across a dark blue field, charged by the music.
+
+    Three jagged arcs sweep the board, one per part of the spectrum: bass,
+    mids and treble. Each arc burns as bright and as thick as its band is
+    loud, loudness drives them faster, and treble sets how hard they
+    crackle. Bass charges the field itself, and every beat fires a lightning
+    bolt top to bottom with a flash across the whole board.
+
+    In silence the arcs keep sweeping at an even pace, as the original
+    voltage theme did. Under --reactive each key press strikes the key.
+    """
+
+    name = "voltage"
+    description = "Electric arcs charged by your Mac's sound: bands light the arcs, beats strike lightning"
+
+    _FIELD = hex_to_rgb("#04122e")
+    _ARC = hex_to_rgb("#7fdcff")
+    _CORE = hex_to_rgb("#ffffff")
+
+    #: One arc per band group, so every part of the mix moves the picture.
+    _ARC_BANDS = (BASS_BANDS, MID_BANDS, TREBLE_BANDS)
+    _ARC_SPEED = 1.9
+    #: At full loudness the arcs sweep (1 + surge) times faster. Speed is
+    #: integrated into a phase so a change in loudness never makes them jump.
+    _SPEED_SURGE = 1.6
+    _ARC_WIDTH = 0.62          # in key widths
+    #: With music an arc's strength and width follow its band: never fully
+    #: out, so the board keeps its shape in quiet passages.
+    _MUSIC_ARC_FLOOR = 0.25
+    _MUSIC_ARC_RANGE = 1.1
+    _MUSIC_WIDTH_FLOOR = 0.6
+    _MUSIC_WIDTH_RANGE = 0.9
+    #: Lifts quiet bands, so soft parts of a mix still show.
+    _ARC_CURVE = 0.7
+
+    _CRACKLE_SPEED = 17.0
+    #: Share of an arc's light the crackle can take away; 0.5 is the
+    #: original voltage flicker.
+    _IDLE_CRACKLE = 0.5
+    _MUSIC_CRACKLE_FLOOR = 0.15
+    _MUSIC_CRACKLE_RANGE = 0.6
+
+    _GLOW = 0.30
+    #: Bass lights the field toward the arc colour, so the board breathes.
+    _FIELD_CHARGE = 0.35
+
+    _STRIKE_WIDTH = 0.7
+    _STRIKE_KINK = 1.6
+    _STRIKE_LIFETIME = 0.3
+    _BEAT_STRIKE = 1.0
+    _PRESS_STRIKE = 0.8
+    _MAX_STRIKES = 8
+    _FLASH = 0.4
+    _FLASH_DECAY_TIME = 0.1
+    _SEED = 1879
+
+    def _reset_scene(self) -> None:
+        self._random = random.Random(self._SEED)
+        self._phase = 0.0
+        self._strikes: List[_Strike] = []
+        self._flash = 0.0
+
+    def _apply_press(self, row: int, column: int) -> None:
+        self._add_strike(float(column), self._PRESS_STRIKE)
+
+    def _step_scene(self, now: float, dt: float) -> None:
+        if self._tracker.take_beat():
+            self._flash = 1.0
+            self._add_strike(self._random.uniform(1.0, KEYBOARD_COLUMNS - 2.0), self._BEAT_STRIKE)
+
+        surge = self._with_music(0.0, self._SPEED_SURGE * self._tracker.loudness)
+        self._phase += self._ARC_SPEED * (1.0 + surge) * dt
+        self._flash *= math.exp(-dt / self._FLASH_DECAY_TIME)
+
+        for strike in self._strikes:
+            strike.age += dt
+        self._strikes = [strike for strike in self._strikes if strike.age < self._STRIKE_LIFETIME]
+
+    def _add_strike(self, column: float, strength: float) -> None:
+        if len(self._strikes) >= self._MAX_STRIKES:
+            self._strikes.pop(0)
+        self._strikes.append(_Strike(column, self._random.uniform(0.0, _FULL_TURN), strength))
+
+    def _arc_column(self, index: int, row: int) -> float:
+        """Column this arc occupies at this row, zig-zagging as it descends."""
+        phase = self._phase + index * 2.1
+        sweep = (math.sin(phase) * 0.5 + 0.5) * (KEYBOARD_COLUMNS - 1)
+        # The lateral kink per row is what makes it read as a jagged arc
+        # rather than a straight moving line.
+        kink = math.sin(row * 2.4 + phase * 2.7 + index) * 1.9
+        return sweep + kink
+
+    def _arc_light(self, row: int, column: int) -> float:
+        intensity = 0.0
+        for index, bands in enumerate(self._ARC_BANDS):
+            level = self._band_mean(bands) ** self._ARC_CURVE
+            strength = self._with_music(1.0, self._MUSIC_ARC_FLOOR + self._MUSIC_ARC_RANGE * level)
+            width = self._ARC_WIDTH * self._with_music(
+                1.0, self._MUSIC_WIDTH_FLOOR + self._MUSIC_WIDTH_RANGE * level)
+            distance = abs(column - self._arc_column(index, row))
+            intensity += strength * math.exp(-(distance * distance) / (2 * width * width))
+        return intensity
+
+    def _strike_light(self, row: int, column: int) -> float:
+        light = 0.0
+        for strike in self._strikes:
+            bolt = strike.column + math.sin(row * 2.9 + strike.seed) * self._STRIKE_KINK
+            distance = abs(column - bolt)
+            fade = 1.0 - strike.age / self._STRIKE_LIFETIME
+            light += strike.strength * fade * math.exp(
+                -(distance * distance) / (2 * self._STRIKE_WIDTH ** 2))
+        return light
+
+    def _render_key(self, row: int, column: int, elapsed: float) -> RGB:
+        crackle_depth = self._with_music(
+            self._IDLE_CRACKLE,
+            self._MUSIC_CRACKLE_FLOOR + self._MUSIC_CRACKLE_RANGE * self._band_mean(TREBLE_BANDS))
+        # High-frequency crackle so the arcs flicker like real discharge.
+        crackle = 1.0 - crackle_depth * (0.5 - 0.5 * math.sin(
+            elapsed * self._CRACKLE_SPEED + _stable_jitter(row, column) * _FULL_TURN))
+        intensity = self._arc_light(row, column) * crackle + self._strike_light(row, column)
+        intensity = _clamp(intensity + self._FLASH * self._flash)
+
+        charge = self._with_music(0.0, self._FIELD_CHARGE * self._band_mean(BASS_BANDS))
+        field = tuple(int(_lerp(self._FIELD[i], self._ARC[i], charge)) for i in range(3))
+        color = tuple(
+            int(_lerp(field[i], self._ARC[i], min(1.0, intensity * 1.4)))
+            for i in range(3)
+        )
+        if intensity > 0.75:
+            core = (intensity - 0.75) / 0.25
+            color = tuple(int(_lerp(color[i], self._CORE[i], core)) for i in range(3))
+
+        return scale_brightness(color, self._GLOW + 0.7 + intensity * 0.3)

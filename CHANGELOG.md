@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- `voltage` now reacts to the Mac's sound: one arc per part of the
+  spectrum (bass, mids, treble) lit by its band, loudness speeds the arcs,
+  treble drives the crackle, bass charges the field, and beats strike
+  lightning. In silence it keeps its original sweeping arcs.
+
 ### Added
 - Four more sound-reactive themes: `blaze` (fire where bass lifts the
   flames and beats throw sparks), `waterfall` (a scrolling spectrogram),
