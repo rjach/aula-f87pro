@@ -5,6 +5,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- `halo`, a neon sound-reactive theme: a glowing spectrum with a white-hot
+  crest, a halo ring and a board-wide thump on every beat, colours that step
+  round a cyan-to-magenta wheel, and treble glints. Each keypress flashes the
+  key and throws its own halo. It plays a beat of its own in silence.
+- `Theme.reactive_by_default`: a theme can react to keystrokes without
+  `--reactive`, and still plays if the key listener can't start.
+- `Theme.reactive_bubble_colors` sets the colours of keystroke bubbles.
+
 ### Changed
 - `voltage` now reacts to the Mac's sound: one arc per part of the
   spectrum (bass, mids, treble) lit by its band, loudness speeds the arcs,

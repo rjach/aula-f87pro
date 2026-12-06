@@ -8,11 +8,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from f87pro.audio import BAND_COUNT, AudioLevels
 from f87pro.layout import KEY_POSITIONS
-from f87pro.sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, VoltageTheme, WaterfallTheme
+from f87pro.sound_themes import (
+    BlazeTheme,
+    CoreTheme,
+    HaloTheme,
+    MonsoonTheme,
+    VoltageTheme,
+    WaterfallTheme,
+)
 from f87pro.themes import THEMES
 
 WINDOW = 1 / 60
-SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme, VoltageTheme)
+SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme, VoltageTheme, HaloTheme)
 
 
 def _levels(loudness, bass=None, rest=None):
@@ -75,7 +82,7 @@ def test_silence_hands_the_board_back(cls):
     assert theme.presence < 0.1
 
 
-@pytest.mark.parametrize("cls", (BlazeTheme, CoreTheme, VoltageTheme))
+@pytest.mark.parametrize("cls", (BlazeTheme, CoreTheme, VoltageTheme, HaloTheme))
 def test_louder_bass_lights_more_of_the_board(cls):
     loud, quiet = cls(), cls()
     elapsed = _feed(loud, _levels(0.3), 0.0, 2.0)
@@ -217,3 +224,54 @@ def test_voltage_reacts_to_every_part_of_the_spectrum(band_range):
         elapsed = _feed(theme, AudioLevels(0.3, bands), 0.0, 2.0)
         return _frame(theme, elapsed)
     assert frame_after(0.7) != frame_after(0.05)
+
+
+def test_halo_reacts_to_keys_without_the_flag():
+    assert THEMES["halo"].reactive_by_default
+
+
+def test_halo_beats_fire_a_halo_and_thump_the_board():
+    theme = HaloTheme()
+    elapsed = _feed(theme, _levels(0.2, bass=0.05, rest=0.1), 0.0, 2.0)
+    theme._halos.clear()
+    before = _brightness(_frame(theme, elapsed))
+    elapsed = _feed(theme, _levels(0.3, bass=0.6, rest=0.1), elapsed, WINDOW * 2)
+    assert theme._halos
+    assert _brightness(_frame(theme, elapsed)) > before * 1.15
+
+
+def test_halo_jumps_quickly_with_the_music():
+    # Reactive, not calm: a band reaches most of a new level within 0.1s.
+    theme = HaloTheme()
+    elapsed = _feed(theme, _levels(0.3), 0.0, 2.0)
+    elapsed = _feed(theme, _levels(0.02), elapsed, 1.0)
+    low = theme._soft[0]
+    _feed(theme, _levels(0.3), elapsed, 0.1)
+    assert theme._soft[0] - low > 0.6 * (theme._levels[0] - low)
+
+
+def test_halo_treble_makes_it_sparkle():
+    def sparkles_after(treble):
+        theme = HaloTheme()
+        _feed(theme, AudioLevels(0.3, (0.3,) * 8 + (treble,) * 4), 0.0, 2.0)
+        return len(theme._sparkles)
+    assert sparkles_after(0.6) > sparkles_after(0.02)
+
+
+def test_halo_key_press_flashes_the_key_and_throws_a_halo():
+    theme = HaloTheme()
+    elapsed = 1.0
+    _frame(theme, elapsed)
+    halos = len(theme._halos)
+    before = theme.color_at(3, 5, elapsed)
+    theme.on_key_press(3, 5)
+    after = theme.color_at(3, 5, elapsed + WINDOW * 2)
+    assert len(theme._halos) > halos
+    assert min(after) > min(before) + 80
+
+
+def test_halo_idle_keeps_a_beat_of_its_own():
+    theme = HaloTheme()
+    theme.color_at(0, 0, 0.0)
+    _frame(theme, 0.85)
+    assert theme._halos
