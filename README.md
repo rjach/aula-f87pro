@@ -8,8 +8,8 @@ This is a fork of [Ahorts/aula-f87pro](https://github.com/Ahorts/aula-f87pro),
 a small CLI for sending RGB data to the F87 Pro. The original handles solid
 colours, breathing, and pywal sync on Linux. This fork adds:
 
-- 21 animated themes, each computed per key from its real position on the board
-- `pulse`, `blaze`, `waterfall`, `monsoon`, `core` and `voltage`: themes that light the board to whatever the Mac is playing (macOS)
+- 22 animated themes, each computed per key from its real position on the board
+- `pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage` and `halo`: themes that light the board to whatever the Mac is playing (macOS)
 - `--reactive`, which lights up a ripple from each key you press (macOS)
 - macOS support through `hidapi`, with the Input Monitoring setup documented
 - `--preview`, which draws any theme in your terminal so you don't need the keyboard
@@ -90,7 +90,7 @@ aula-f87pro --theme dusk --brightness 60   # dimmer
 aula-f87pro --theme tide --duration 30     # stop after 30 seconds
 aula-f87pro --theme reactor --reactive     # reacts to typing (macOS)
 aula-f87pro --theme pulse                  # reacts to system sound (macOS)
-aula-f87pro --theme blaze                  # also: waterfall, monsoon, core, voltage
+aula-f87pro --theme blaze                  # also: waterfall, monsoon, core, voltage, halo
 aula-f87pro --theme nebula --preview       # show in the terminal, no keyboard needed
 ```
 
@@ -113,6 +113,7 @@ aula-f87pro --theme nebula --preview       # show in the terminal, no keyboard n
 | `waterfall` | A scrolling spectrogram. Bass is on the bottom row and treble on the top. The right edge is the sound right now, and it slides left, so you see the last second and a half of the song. Beats flash the column that heard them. |
 | `monsoon`   | Rain on dark water. Treble falls as small drops, each beat lands a big drop whose ripples cross the board, and bass swells a glow up from the bottom rows. With no sound it drizzles. |
 | `core`      | A reactor core on a spinning colour wheel, so every direction from the centre is a different colour. Every band of the song flares out in its own direction (bass down, mids to the sides, treble up) as far as it is loud. Any sudden hit in the mix (kick, snare, clap, vocal) flashes the board, and big ones fire a shockwave. Bass sets the core's size and bass beats turn the wheel. Loud music spins it faster and burns the core whiter. |
+| `halo`      | Neon light that jumps with the music. A glowing spectrum climbs from the bottom row (bass in the middle, treble at the edges) with a white-hot crest. Every beat fires a halo ring out from the middle of the board, thumps the whole board brighter and turns the colours a step round a cyan, blue, violet and magenta wheel. Treble glints across the keys. It reacts to typing **without `--reactive`**: each key flashes white and throws its own halo, and fast typing pumps the glow. With no sound it keeps an easy beat of its own. |
 | `reactor`   | Plasma that sparks on its own and surges while you type. |
 | `sandfall`  | Falling sand. Each keypress drops a grain from that key. Grains pile up, and a full bottom row flashes and clears. Pair it with `--reactive`. |
 | `rojan`     | **ROJAN** in neon pixel letters on an unlit board. Pair it with `--reactive`. |
@@ -121,7 +122,8 @@ aula-f87pro --theme nebula --preview       # show in the terminal, no keyboard n
 ### Reactive mode
 
 `--reactive` dims the theme into a backdrop, and each keypress sends a ripple
-out from that key. Some themes adjust this: `reactor` hits harder the faster
+out from that key. `halo` turns this on by itself; if Input Monitoring isn't
+allowed it still plays, just without keystrokes. Some themes adjust this: `reactor` hits harder the faster
 you type, and in `rojan` the ripples are the only thing that moves.
 
 `sandfall` works differently from the other themes. They all compute each key's
@@ -138,7 +140,7 @@ white-hot at the bed. Left alone, it plays a show: flames churn up from the bott
 wanders the board throwing sparks, and a bright wave rises every few seconds.
 It pauses while you type and comes back 2.5 seconds after you stop.
 
-### Sound-reactive mode (`pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage`)
+### Sound-reactive mode (`pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage`, `halo`)
 
 These themes listen to the Mac's audio output: music, videos, games, anything
 that plays sound. It doesn't use the microphone. A small Swift helper

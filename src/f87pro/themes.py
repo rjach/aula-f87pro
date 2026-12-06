@@ -13,7 +13,14 @@ from typing import Dict, List, Tuple
 from .layout import BOARD_WIDTH_UNITS, PIXEL_COLUMNS, physical_x, pixel_columns
 from .simulation import ForgeTheme, SandfallTheme
 from .sound import PulseTheme
-from .sound_themes import BlazeTheme, CoreTheme, MonsoonTheme, VoltageTheme, WaterfallTheme
+from .sound_themes import (
+    BlazeTheme,
+    CoreTheme,
+    HaloTheme,
+    MonsoonTheme,
+    VoltageTheme,
+    WaterfallTheme,
+)
 # Re-exported: the contract and helpers used to live here, and callers still
 # import them from this module.
 from .theme_base import (  # noqa: F401
@@ -763,6 +770,7 @@ _THEME_CLASSES = (
     WaterfallTheme,
     MonsoonTheme,
     CoreTheme,
+    HaloTheme,
     ReactorTheme,
     SandfallTheme,
     SupernovaTheme,
@@ -834,6 +842,8 @@ class BrightnessAdjusted(Theme):
         self.reactive_bubble_lifetime = theme.reactive_bubble_lifetime
         self.reactive_bubble_radius = theme.reactive_bubble_radius
         self.reactive_surge = theme.reactive_surge
+        self.reactive_bubble_colors = theme.reactive_bubble_colors
+        self.reactive_by_default = theme.reactive_by_default
         self.listens_to_audio = theme.listens_to_audio
 
     @property

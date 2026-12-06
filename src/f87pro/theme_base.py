@@ -175,6 +175,12 @@ class Theme(ABC):
     #: How hard typing drives the backdrop: at full typing energy the animation
     #: runs (1 + surge) times faster and brighter. 0 leaves it unaffected.
     reactive_surge: float = 0.0
+    #: Colours for successive keystroke bubbles. None uses the reactive
+    #: default palette.
+    reactive_bubble_colors: Optional[List[RGB]] = None
+    #: Whether the theme reacts to keystrokes without --reactive. When the
+    #: key listener can't start, the theme still runs, just without them.
+    reactive_by_default: bool = False
     #: Whether the theme wants system audio levels fed to `on_audio_levels`.
     listens_to_audio: bool = False
 

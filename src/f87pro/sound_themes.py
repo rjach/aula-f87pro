@@ -2,8 +2,8 @@
 More sound-reactive themes, built on `sound.AudioTheme`.
 
 Each one reads the same tracked spectrum as `pulse` but draws it as a
-different picture: fire, a scrolling spectrogram, rain, a reactor core and
-electric arcs.
+different picture: fire, a scrolling spectrogram, rain, a reactor core,
+electric arcs and neon halos.
 All of them drive one scene from inputs blended by `presence`, so the idle
 show and the music are the same world and the hand-over has no seam.
 """
@@ -11,7 +11,7 @@ import math
 import random
 from typing import List
 
-from .layout import BOARD_WIDTH_UNITS, PIXEL_COLUMNS, physical_x
+from .layout import BOARD_WIDTH_UNITS, KEY_POSITIONS, PIXEL_COLUMNS, physical_x
 from .simulation import FIRE_RAMP, _mix, _Spark, add_spark_light, move_sparks
 from .sound import (
     BASS_BANDS,
@@ -31,6 +31,7 @@ from .theme_base import (
     RGB,
     _stable_jitter,
     hex_to_rgb,
+    sample_palette,
     sample_ramp,
     scale_brightness,
 )
@@ -807,3 +808,261 @@ class VoltageTheme(AudioTheme):
             color = tuple(int(_lerp(color[i], self._CORE[i], core)) for i in range(3))
 
         return scale_brightness(color, self._GLOW + 0.7 + intensity * 0.3)
+
+
+# --------------------------------------------------------------------------
+# halo
+# --------------------------------------------------------------------------
+
+class _Sparkle:
+    """A treble glint on one key, fading out."""
+
+    __slots__ = ("row", "column", "age", "strength")
+
+    def __init__(self, row: int, column: int, strength: float):
+        self.row = row
+        self.column = column
+        self.age = 0.0
+        self.strength = strength
+
+
+class _Halo:
+    """A ring racing out from a beat or a key press."""
+
+    __slots__ = ("x", "row", "age", "strength", "hue_shift", "speed")
+
+    def __init__(self, x: float, row: float, strength: float, hue_shift: float, speed: float):
+        self.x = x
+        self.row = row
+        self.age = 0.0
+        self.strength = strength
+        self.hue_shift = hue_shift
+        self.speed = speed
+
+
+class HaloTheme(AudioTheme):
+    """
+    Neon light that jumps with the music and with your typing.
+
+    Sound lifts a glowing spectrum up from the bottom row, mirrored like
+    `pulse` (bass in the middle, treble at the edges), with a white-hot crest
+    on top. Every beat fires a halo, a bright ring racing out from the
+    middle of the board in the opposite colour, thumps the whole board
+    brighter, and turns the colours a step round a cyan-blue-violet-magenta
+    wheel. Treble glints across the keys and the mids set how hard the
+    shimmer underneath ripples.
+
+    It reacts to typing without --reactive: each key flashes white and
+    throws its own halo, and fast typing pumps the glow and spins the
+    colours. In silence it keeps playing at an easy tempo of its own.
+    """
+
+    name = "halo"
+    description = "Neon spectrum with halo rings on every beat and keypress; reacts to typing by default"
+
+    reactive_by_default = True
+    reactive_bubble_lifetime = 0.3
+    reactive_bubble_radius = 1.2
+    reactive_bubble_colors = [hex_to_rgb(color) for color in ("#9ff6ff", "#c8b4ff", "#ffb4f0")]
+
+    #: The colour wheel, sampled cyclically.
+    _PALETTE = [hex_to_rgb(color) for color in
+                ("#00eaff", "#1a7dff", "#4d3dff", "#a43cff", "#ff3dc8", "#7a3cff")]
+
+    #: Seconds for a band to jump up to a louder level, and fall back.
+    _RISE_TIME = 0.035
+    _FALL_TIME = 0.2
+    _LEVEL_CURVE = 0.75
+    _GLOW_REACH = 1.12
+    _GLOW_SOFTNESS = 0.22
+    _CREST_WIDTH = 0.15
+    _CREST_WHITENING = 0.6
+
+    #: Brightness of an unlit key, and how far the glow and a beat lift it.
+    #: The glow alone stops short of full so every beat has room to thump.
+    _FLOOR = 0.14
+    _BODY = 0.56
+    _KICK_LIFT = 0.4
+    _KICK_DECAY_TIME = 0.14
+
+    _HUE_ACROSS = 0.3
+    _HUE_DRIFT = 0.02           # turns per second
+    _BEAT_HUE_STEP = 0.085
+    _HUE_EASE_TIME = 0.2
+
+    _SHIMMER_IDLE = 0.08
+    _SHIMMER_MIDS = 0.3
+
+    #: Beat halos: fast, bright rings out from the middle of the board.
+    _HALO_SPEED = 15.0          # key widths per second
+    _HALO_WIDTH = 0.95
+    _HALO_LIFETIME = 0.75
+    _HALO_ROW_STRETCH = 2.2     # draws the ring as an oval matching the board
+    _BEAT_HALO = 1.0
+    _PRESS_HALO = 0.75
+    _PRESS_HALO_SPEED = 11.0
+    _MAX_HALOS = 14
+
+    _SPARKLE_RATE = 45.0        # glints per second at full treble
+    _SPARKLE_LIFETIME = 0.35
+    _MAX_SPARKLES = 40
+
+    #: Keypress flash, and how much typing pumps the board.
+    _PRESS_FLASH_TIME = 0.28
+    _TYPING_PUMP = 0.18         # energy added per press
+    _TYPING_DECAY_TIME = 0.8
+    _TYPING_GLOW = 0.35         # extra glow height at full typing energy
+    _TYPING_HUE_SPIN = 0.25     # extra turns per second at full energy
+
+    # -- idle show ----------------------------------------------------------
+    _IDLE_BEAT_PERIOD = 0.8
+    _IDLE_SPARKLE_TREBLE = 0.25
+
+    _CENTRE = (BOARD_WIDTH_UNITS / 2, 2.5)
+    _SEED = 4242
+
+    # ------------------------------------------------------------ world ---
+
+    def _reset_scene(self) -> None:
+        self._random = random.Random(self._SEED)
+        self._soft = [0.0] * len(self._levels)
+        self._hue = 0.0
+        self._hue_target = 0.0
+        self._kick = 0.0
+        self._typing = 0.0
+        self._halos: List[_Halo] = []
+        self._sparkles: List[_Sparkle] = []
+        self._flashes = {}
+        self._idle_clock = 0.0
+        self._key_cells = list(KEY_POSITIONS.values())
+
+    def _apply_press(self, row: int, column: int) -> None:
+        self._flashes[(row, column)] = 1.0
+        self._typing = min(1.0, self._typing + self._TYPING_PUMP)
+        self._hue_target += self._BEAT_HUE_STEP * 0.5
+        # Each press's halo takes the next colour round, so a burst of typing
+        # paints rings in several colours.
+        shift = 0.33 + 0.17 * (len(self._halos) % 3)
+        self._add_halo(_Halo(physical_x(row, column), row, self._PRESS_HALO, shift,
+                             self._PRESS_HALO_SPEED))
+
+    def _step_scene(self, now: float, dt: float) -> None:
+        self._ease_levels(dt)
+
+        if self._tracker.take_beat():
+            self._beat(self._BEAT_HALO * (0.7 + 0.5 * self._band_mean(BASS_BANDS)))
+        self._step_idle_tempo(dt)
+
+        self._kick *= math.exp(-dt / self._KICK_DECAY_TIME)
+        self._typing *= math.exp(-dt / self._TYPING_DECAY_TIME)
+        self._hue_target += (self._HUE_DRIFT + self._TYPING_HUE_SPIN * self._typing) * dt
+        self._hue += (self._hue_target - self._hue) * (1.0 - math.exp(-dt / self._HUE_EASE_TIME))
+
+        self._age_effects(dt)
+        self._spawn_sparkles(dt)
+
+    def _beat(self, strength: float) -> None:
+        self._kick = 1.0
+        self._hue_target += self._BEAT_HUE_STEP
+        centre_x, centre_row = self._CENTRE
+        self._add_halo(_Halo(centre_x, centre_row, strength, 0.5, self._HALO_SPEED))
+
+    def _step_idle_tempo(self, dt: float) -> None:
+        """In silence, beats come from a steady tempo instead of the music."""
+        if self.presence > 0.5:
+            self._idle_clock = 0.0
+            return
+        self._idle_clock += dt
+        if self._idle_clock >= self._IDLE_BEAT_PERIOD:
+            self._idle_clock -= self._IDLE_BEAT_PERIOD
+            self._beat(0.7 * (1.0 - self.presence))
+
+    def _ease_levels(self, dt: float) -> None:
+        for index, level in enumerate(self._levels):
+            current = self._soft[index]
+            time_constant = self._RISE_TIME if level > current else self._FALL_TIME
+            self._soft[index] = current + (level - current) * (1.0 - math.exp(-dt / time_constant))
+
+    def _add_halo(self, halo: _Halo) -> None:
+        if len(self._halos) >= self._MAX_HALOS:
+            self._halos.pop(0)
+        self._halos.append(halo)
+
+    def _age_effects(self, dt: float) -> None:
+        for halo in self._halos:
+            halo.age += dt
+        self._halos = [halo for halo in self._halos if halo.age < self._HALO_LIFETIME]
+        for sparkle in self._sparkles:
+            sparkle.age += dt
+        self._sparkles = [s for s in self._sparkles if s.age < self._SPARKLE_LIFETIME]
+        fade = math.exp(-dt / self._PRESS_FLASH_TIME)
+        self._flashes = {key: level * fade for key, level in self._flashes.items() if level > 0.03}
+
+    def _spawn_sparkles(self, dt: float) -> None:
+        treble = self._with_music(self._IDLE_SPARKLE_TREBLE, self._band_mean(TREBLE_BANDS))
+        expected = self._SPARKLE_RATE * treble ** 1.5 * dt
+        while expected > 0.0 and len(self._sparkles) < self._MAX_SPARKLES:
+            if self._random.random() >= expected:
+                break
+            expected -= 1.0
+            row, column = self._random.choice(self._key_cells)
+            self._sparkles.append(_Sparkle(row, column, 0.6 + 0.4 * self._random.random()))
+
+    # -------------------------------------------------------- rendering ---
+
+    def _soft_band_at(self, position: float) -> float:
+        """Eased level at `position` along the spectrum: 0.0 bass, 1.0 treble."""
+        scaled = _clamp(position) * (len(self._soft) - 1)
+        lower = int(scaled)
+        upper = min(lower + 1, len(self._soft) - 1)
+        return _lerp(self._soft[lower], self._soft[upper], scaled - lower)
+
+    def _idle_glow_top(self, across: float, spread: float, elapsed: float) -> float:
+        """A phantom spectrum standing in for the music, pumped by idle beats."""
+        return (0.55
+                + 0.2 * math.sin(elapsed * 1.3 + spread * 4.0)
+                + 0.12 * math.sin(elapsed * 3.1 - across * 9.0 + 1.3)
+                + 0.25 * self._kick)
+
+    def _render_key(self, row: int, column: int, elapsed: float) -> RGB:
+        key_x = physical_x(row, column)
+        across = key_x / BOARD_WIDTH_UNITS
+        spread = min(1.0, abs(across - 0.5) * 2)
+        height = _height(row)
+
+        music_top = (self._soft_band_at(spread) ** self._LEVEL_CURVE) * self._GLOW_REACH
+        top = self._with_music(self._idle_glow_top(across, spread, elapsed), music_top)
+        top += self._TYPING_GLOW * self._typing
+        body = 1.0 if height <= top else _clamp(1.0 - (height - top) / self._GLOW_SOFTNESS)
+        crest = math.exp(-((height - top) / self._CREST_WIDTH) ** 2) * _clamp(top * 1.5)
+
+        mids = self._with_music(0.0, self._band_mean(MID_BANDS))
+        shimmer = (self._SHIMMER_IDLE + self._SHIMMER_MIDS * mids) * (
+            0.5 + 0.5 * math.sin(elapsed * 2.2 + key_x * 0.8 - row * 1.1))
+
+        hue = self._hue + spread * self._HUE_ACROSS + height * 0.08
+        level = _clamp(self._FLOOR + shimmer + self._BODY * body + self._KICK_LIFT * self._kick)
+        color = scale_brightness(sample_palette(self._PALETTE, hue), level)
+        color = _mix(color, _WHITE, crest * self._CREST_WHITENING)
+
+        for halo in self._halos:
+            light = self._halo_light(halo, key_x, row)
+            if light > 0.02:
+                color = _add_light(color, sample_palette(self._PALETTE, hue + halo.hue_shift), light)
+                color = _mix(color, _WHITE, light * 0.25)
+
+        for sparkle in self._sparkles:
+            if sparkle.row == row and sparkle.column == column:
+                glint = sparkle.strength * (1.0 - sparkle.age / self._SPARKLE_LIFETIME) ** 2
+                color = _mix(color, _WHITE, glint * 0.85)
+
+        flash = self._flashes.get((row, column), 0.0)
+        if flash:
+            color = _mix(color, _WHITE, flash * 0.9)
+        return color
+
+    def _halo_light(self, halo: _Halo, key_x: float, row: int) -> float:
+        progress = halo.age / self._HALO_LIFETIME
+        ring = _ring_light(key_x, row, halo.x, halo.row, halo.age * halo.speed,
+                           self._HALO_WIDTH, self._HALO_ROW_STRETCH)
+        return ring * halo.strength * (1.0 - progress) ** 1.6

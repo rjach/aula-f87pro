@@ -3,6 +3,7 @@ import sys
 import os
 import time
 import threading
+from typing import Optional
 from .device import AulaF87Pro
 from .colors import parse_color_input, predefined_colors
 from .pywal import load_wal_colors, WalFileWatcher
@@ -169,6 +170,48 @@ def _start_audio_listener(theme):
     return listener
 
 
+def _run_reactive_theme(keyboard, theme, args) -> Optional[bool]:
+    """
+    Play a theme with keystroke bubbles, feeding presses to the theme too.
+
+    @param keyboard - The connected keyboard.
+    @param theme - The theme to play underneath the bubbles.
+    @param args - Parsed CLI arguments (for the duration).
+    @returns Whether playback ended cleanly, or None when the key listener
+        could not start (the reason has been printed).
+    """
+    base_brightness = theme.reactive_base_brightness
+    if base_brightness is None:
+        base_brightness = REACTIVE_BASE_BRIGHTNESS
+    base = BrightnessAdjusted(theme, base_brightness)
+    field = BubbleField(
+        lifetime=theme.reactive_bubble_lifetime or BUBBLE_LIFETIME,
+        max_radius=theme.reactive_bubble_radius or BUBBLE_MAX_RADIUS,
+        colors=theme.reactive_bubble_colors,
+    )
+
+    def on_key_led(led):
+        field.trigger(led)
+        position = KEY_POSITIONS.get(led)
+        if position is not None:
+            theme.on_key_press(*position)
+
+    listener = MacOSKeyListener(on_key_led=on_key_led)
+    if not listener.start():
+        print(f"Error: {listener.failure}")
+        return None
+
+    print("Listening for keystrokes (key positions only; nothing is recorded).")
+    try:
+        return keyboard.run_reactive(
+            base, field,
+            duration=_resolve_duration(args, DEFAULT_THEME_DURATION),
+            frames_per_second=REACTIVE_FPS,
+        )
+    finally:
+        listener.stop()
+
+
 def main():
     parser = create_parser()
     args = parser.parse_args()
@@ -258,37 +301,18 @@ def main():
                 print(f"Error parsing color: {e}")
                 return 1
         
-        elif args.theme and args.reactive:
-            base_brightness = selected_theme.reactive_base_brightness
-            if base_brightness is None:
-                base_brightness = REACTIVE_BASE_BRIGHTNESS
-            base = BrightnessAdjusted(selected_theme, base_brightness)
-            field = BubbleField(
-                lifetime=selected_theme.reactive_bubble_lifetime or BUBBLE_LIFETIME,
-                max_radius=selected_theme.reactive_bubble_radius or BUBBLE_MAX_RADIUS,
-            )
-            def on_key_led(led):
-                field.trigger(led)
-                position = KEY_POSITIONS.get(led)
-                if position is not None:
-                    selected_theme.on_key_press(*position)
-
-            listener = MacOSKeyListener(on_key_led=on_key_led)
-
-            if not listener.start():
-                print(f"Error: {listener.failure}")
+        elif args.theme and (args.reactive or selected_theme.reactive_by_default):
+            outcome = _run_reactive_theme(keyboard, selected_theme, args)
+            if outcome is None and args.reactive:
                 return 1
-
-            print("Listening for keystrokes (key positions only; nothing is recorded).")
-            try:
-                if not keyboard.run_reactive(
-                    base, field,
-                    duration=_resolve_duration(args, DEFAULT_THEME_DURATION),
-                    frames_per_second=REACTIVE_FPS,
-                ):
-                    return 1
-            finally:
-                listener.stop()
+            if outcome is None:
+                # The theme only asked for keystrokes by default, so a missing
+                # Input Monitoring permission shouldn't stop the lights.
+                print("Playing without keystroke reactions.")
+                outcome = keyboard.run_theme(
+                    selected_theme, _resolve_duration(args, DEFAULT_THEME_DURATION))
+            if not outcome:
+                return 1
 
         elif args.theme:
             if not keyboard.run_theme(
