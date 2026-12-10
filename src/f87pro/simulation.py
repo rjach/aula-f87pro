@@ -87,6 +87,10 @@ class SimulationTheme(Theme):
         self._pending_presses: List[Tuple[int, int]] = []
         self._restart()
 
+    def _on_configured(self) -> None:
+        # The world was seeded and sized from the old settings.
+        self._restart()
+
     def _restart(self) -> None:
         self._simulated_until = 0.0
         self._last_elapsed = 0.0

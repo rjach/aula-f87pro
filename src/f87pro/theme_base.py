@@ -6,7 +6,9 @@ Kept apart from the theme catalogue so other kinds of theme (see
 """
 import math
 from abc import ABC, abstractmethod
-from typing import List, Optional, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
+
+from .tuning import apply_settings, current_settings
 
 RGB = Tuple[int, int, int]
 
@@ -183,6 +185,31 @@ class Theme(ABC):
     reactive_by_default: bool = False
     #: Whether the theme wants system audio levels fed to `on_audio_levels`.
     listens_to_audio: bool = False
+    #: Constants that look tunable but must not change, e.g. facts about an
+    #: external protocol that the maths depends on.
+    _FIXED_SETTINGS: Tuple[str, ...] = ()
+
+    def settings(self) -> Dict[str, object]:
+        """
+        The theme's tunable settings and their current values.
+
+        @returns Setting name (e.g. `kick-decay-time`) -> value.
+        """
+        return current_settings(self, self._FIXED_SETTINGS)
+
+    def configure(self, overrides: Mapping[str, str]) -> None:
+        """
+        Override some settings; everything else keeps its default.
+
+        @param overrides - Setting name -> value as typed on the command line.
+        @raises ValueError On an unknown setting or an unparseable value.
+        """
+        apply_settings(self, overrides, owner=f"theme '{self.name}'",
+                       fixed=self._FIXED_SETTINGS)
+        self._on_configured()
+
+    def _on_configured(self) -> None:
+        """Hook for themes that derive state from their settings up front."""
 
     def on_key_press(self, row: int, column: int) -> None:
         """
