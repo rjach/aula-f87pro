@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Theme settings: every theme's tuning numbers (and, on sound themes, how
+  sound is heard: `audio-beat-ratio`, `audio-level-curve`, ...) can be
+  overridden with `--set NAME=VALUE`, keeping defaults for the rest.
+  `--params` lists a theme's settings. `useKeyTheme` passes any other
+  `--name=value` through as a setting and remembers them with the theme.
 - `halo`, a neon sound-reactive theme: a glowing spectrum with a white-hot
   crest, a halo ring and a board-wide thump on every beat, colours that step
   round a cyan-to-magenta wheel, and treble glints. Each keypress flashes the

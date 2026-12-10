@@ -3,7 +3,7 @@ import sys
 import os
 import time
 import threading
-from typing import Optional
+from typing import Dict, List, Optional
 from .device import AulaF87Pro
 from .colors import parse_color_input, predefined_colors
 from .pywal import load_wal_colors, WalFileWatcher
@@ -12,6 +12,7 @@ from .audio import SystemAudioListener
 from .reactive import BUBBLE_LIFETIME, BUBBLE_MAX_RADIUS, BubbleField, MacOSKeyListener
 from .preview import preview as preview_theme
 from .layout import KEY_POSITIONS
+from .tuning import normalize_setting_name
 
 #: --duration is shared by several effects, but themes should run until
 #: interrupted while the older colour effects keep their historic 10s default.
@@ -47,6 +48,8 @@ Examples:
   aula-f87pro --theme sandfall --reactive  # every keystroke drops a grain of sand
   aula-f87pro --theme pulse        # lights dance to whatever the Mac is playing
   aula-f87pro --theme tide --preview   # preview in the terminal, no hardware
+  aula-f87pro --theme blaze --params   # list blaze's settings and defaults
+  aula-f87pro --theme blaze --set audio-beat-ratio=1.2 --set kick-reach=0.3
   aula-f87pro --list-themes
   aula-f87pro --pywal              # accent color from pywal
   aula-f87pro --pywal gradient     # gradient with pywal colors
@@ -84,6 +87,12 @@ Examples:
                         help='List available themes')
     parser.add_argument('--preview', action='store_true',
                         help='Render the theme in the terminal instead of on the keyboard')
+    parser.add_argument('--set', action='append', default=[], dest='settings',
+                        metavar='NAME=VALUE',
+                        help='Override one of the theme\'s settings; repeatable. '
+                             'Anything not set keeps its default (see --params)')
+    parser.add_argument('--params', action='store_true',
+                        help='List the theme\'s settings and their defaults')
     parser.add_argument('--brightness', type=int, default=FULL_BRIGHTNESS_PERCENT,
                         metavar='1-100',
                         help='Theme brightness percentage (default: 100)')
@@ -116,14 +125,35 @@ def _resolve_duration(args, fallback: float) -> float:
     return fallback if args.duration is None else args.duration
 
 
-def _build_theme(theme_name: str, brightness_percent: int):
+def parse_setting_overrides(pairs: List[str]) -> Dict[str, str]:
     """
-    Resolve a theme by name and apply the requested brightness.
+    Turn repeated `--set NAME=VALUE` arguments into a mapping.
+
+    @param pairs - The raw `NAME=VALUE` strings, in order; later ones win.
+    @returns Normalized setting name -> value as typed.
+    @raises ValueError If a pair has no '=' or no name.
+    """
+    overrides: Dict[str, str] = {}
+    for pair in pairs:
+        name, separator, value = pair.partition("=")
+        name = normalize_setting_name(name)
+        if not separator or not name:
+            raise ValueError(f"--set expects NAME=VALUE, got '{pair}'")
+        overrides[name] = value
+    return overrides
+
+
+def _build_theme(theme_name: str, brightness_percent: int,
+                 overrides: Optional[Dict[str, str]] = None):
+    """
+    Resolve a theme by name, apply setting overrides and brightness.
 
     @param theme_name - Name of a registered theme.
     @param brightness_percent - Brightness from 1 to 100.
+    @param overrides - Setting name -> value; unnamed settings keep defaults.
     @returns The theme, wrapped for brightness when it is not already full.
-    @raises ValueError If the brightness is outside the valid range.
+    @raises ValueError If the brightness is outside the valid range, or a
+        setting is unknown or has an invalid value.
     """
     if not 1 <= brightness_percent <= FULL_BRIGHTNESS_PERCENT:
         raise ValueError(
@@ -131,7 +161,10 @@ def _build_theme(theme_name: str, brightness_percent: int):
             f"got {brightness_percent}"
         )
 
-    theme = get_theme(theme_name)
+    # A fresh instance, so overrides never leak into the shared registry.
+    theme = type(get_theme(theme_name))()
+    if overrides:
+        theme.configure(overrides)
     if brightness_percent == FULL_BRIGHTNESS_PERCENT:
         return theme
     return BrightnessAdjusted(theme, brightness_percent / FULL_BRIGHTNESS_PERCENT)
@@ -212,6 +245,17 @@ def _run_reactive_theme(keyboard, theme, args) -> Optional[bool]:
         listener.stop()
 
 
+def _print_settings(theme) -> None:
+    """List a theme's settings with their defaults, ready to copy into --set."""
+    settings = theme.settings()
+    width = max(len(name) for name in settings)
+    print(f"Settings for {theme.name} (override with --set NAME=VALUE):")
+    for name in sorted(settings):
+        value = settings[name]
+        shown = "default" if value is None else value
+        print(f"  {name:<{width}}  {shown}")
+
+
 def main():
     parser = create_parser()
     args = parser.parse_args()
@@ -247,9 +291,19 @@ def main():
             return 1
         return 0
     
+    if args.params:
+        theme_name = args.theme or DEFAULT_THEME
+        _print_settings(get_theme(theme_name))
+        return 0
+
+    if args.settings and not args.theme:
+        print("Error: --set needs --theme")
+        return 1
+
     if args.theme:
         try:
-            selected_theme = _build_theme(args.theme, args.brightness)
+            selected_theme = _build_theme(
+                args.theme, args.brightness, parse_setting_overrides(args.settings))
         except ValueError as error:
             print(f"Error: {error}")
             return 1

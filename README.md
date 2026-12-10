@@ -163,6 +163,24 @@ No audio is recorded or saved.
   After about 1.5 seconds of silence, the show fades back.
 - `--reactive` works too. Keypresses add a short flash and a small ring.
 
+### Tuning a theme
+
+Every number that shapes a theme (speeds, flame height, beat sensitivity,
+bubble size, how fast colours drift) is a setting with a default. List a
+theme's settings, then override any of them with `--set`. Anything you don't
+set keeps its default.
+
+```bash
+aula-f87pro --theme blaze --params
+aula-f87pro --theme blaze --set kick-reach=0.3 --set audio-beat-ratio=1.2
+```
+
+On the sound themes, `audio-*` settings change how the sound is heard. For
+example, `audio-beat-ratio` lower catches more beats, `audio-level-curve`
+lower lifts quiet sound, and `audio-silence-level` sets what counts as
+silence. The `reactive-*` settings change the keystroke bubbles, and
+`reactive-by-default=true` turns them on without `--reactive`.
+
 ## Keeping a theme running
 
 ### `useKeyTheme` (zsh)
@@ -179,11 +197,18 @@ source "$AULA_F87_HOME/scripts/useKeyTheme.zsh"
 ```bash
 useKeyTheme                   # start the saved theme in reactive mode
 useKeyTheme --theme=nebula    # switch to a theme and save it
+useKeyTheme --theme=blaze --params                         # list its settings
+useKeyTheme --theme=blaze --kick-reach=0.3 --audio-beat-ratio=1.2
+useKeyTheme --kick-reach=0.5  # tweak the running theme, keeping its other settings
 useKeyTheme --list
 useKeyTheme --status
 useKeyTheme --stop            # stop, leaving the lights as they are
 useKeyTheme --off             # stop and turn the lights off
 ```
+
+Any `--name=value` the helper doesn't recognise is passed on as a theme
+setting. Settings are saved with the theme, so a bare `useKeyTheme` brings
+them back. `--theme=NAME` starts that theme from its defaults.
 
 ### launchd (macOS)
 
@@ -220,6 +245,7 @@ src/f87pro/
   hid_backend.py  picks hidapi or hidraw, macOS permission hints
   layout.py       physical key positions for all 102 LEDs
   themes.py       the themes (colour maths only, no hardware access)
+  tuning.py       exposes theme constants as --set settings
   reactive.py     keypress ripples and the macOS key listener
   keycodes.py     maps macOS keycodes to LEDs
   preview.py      terminal preview

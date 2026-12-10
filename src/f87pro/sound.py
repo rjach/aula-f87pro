@@ -9,12 +9,13 @@ import colorsys
 import math
 import threading
 from abc import abstractmethod
-from typing import List
+from typing import Dict, List, Mapping
 
 from .audio import BAND_COUNT, AudioLevels, SpectrumTracker
 from .layout import BOARD_WIDTH_UNITS, physical_x
 from .simulation import SimulationTheme, _mix
 from .theme_base import KEYBOARD_ROWS, RGB, scale_brightness
+from .tuning import apply_settings, current_settings
 
 _WHITE: RGB = (255, 255, 255)
 _MAX_CHANNEL = 255
@@ -102,16 +103,52 @@ class AudioTheme(SimulationTheme):
 
     #: Seconds of audio in one line from the helper (its `windowSeconds`).
     _AUDIO_WINDOW = 1 / 60
+    _FIXED_SETTINGS = ("_AUDIO_WINDOW",)
     #: With no audio for this long, assume the stream stalled and let the
     #: tracker fall back toward the idle show.
     _AUDIO_STALL_SECONDS = 0.25
     #: Bound on queued audio windows if the frame loop falls behind.
     _MAX_PENDING_AUDIO = 30
 
+    #: How sound is heard (sensitivity, beat detection, smoothing) belongs to
+    #: the tracker, so its settings are exposed under this prefix.
+    AUDIO_SETTING_PREFIX = "audio-"
+
     def __init__(self):
         self._audio_lock = threading.Lock()
         self._pending_audio: List[AudioLevels] = []
+        self._tracker_overrides: Dict[str, str] = {}
         super().__init__()
+
+    def settings(self) -> Dict[str, object]:
+        values = super().settings()
+        for name, value in current_settings(self._tracker).items():
+            values[self.AUDIO_SETTING_PREFIX + name] = value
+        return values
+
+    def configure(self, overrides: Mapping[str, str]) -> None:
+        prefix = self.AUDIO_SETTING_PREFIX
+        tracker_names = current_settings(self._tracker).keys()
+        tracker_overrides: Dict[str, str] = {}
+        own_overrides: Dict[str, str] = {}
+        for name, value in overrides.items():
+            stripped = name[len(prefix):]
+            # The theme has `_AUDIO_*` constants of its own, so only names the
+            # tracker owns go to the tracker.
+            if name.startswith(prefix) and stripped in tracker_names:
+                tracker_overrides[stripped] = value
+            else:
+                own_overrides[name] = value
+        # Validate against a throwaway tracker so a bad value fails here, not
+        # on the next reset.
+        apply_settings(SpectrumTracker(), tracker_overrides,
+                       owner=f"theme '{self.name}' (audio)")
+        previous, self._tracker_overrides = self._tracker_overrides, tracker_overrides
+        try:
+            super().configure(own_overrides)
+        except ValueError:
+            self._tracker_overrides = previous
+            raise
 
     def on_audio_levels(self, levels: AudioLevels) -> None:
         # Called from the audio-reader thread; applied on the next step.
@@ -127,6 +164,7 @@ class AudioTheme(SimulationTheme):
 
     def _reset(self) -> None:
         self._tracker = SpectrumTracker()
+        apply_settings(self._tracker, self._tracker_overrides, owner=self.name)
         self._levels = [0.0] * BAND_COUNT
         self._quiet_for = 0.0
         self._reset_scene()

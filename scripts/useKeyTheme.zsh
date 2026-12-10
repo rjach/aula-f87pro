@@ -6,10 +6,17 @@
 # Usage:
 #     useKeyTheme                      # (re)start the current theme, reactive
 #     useKeyTheme --theme=nebula       # switch theme and remember it
+#     useKeyTheme --theme=blaze --params            # list blaze's settings
+#     useKeyTheme --theme=blaze --audio-beat-ratio=1.2 --kick-reach=0.3
+#     useKeyTheme --kick-reach=0.5     # tweak the current theme's settings
 #     useKeyTheme --list               # list available themes
 #     useKeyTheme --status             # what is running right now
 #     useKeyTheme --stop               # stop, leaving the lights as they are
 #     useKeyTheme --off                # stop and turn the lights off
+#
+# Any other --name=value is a theme setting (see --params); everything not set
+# keeps its default. Settings are remembered with the theme: a bare
+# `useKeyTheme` or a tweak keeps them, while --theme=NAME starts from defaults.
 #
 # The board keeps no lighting state of its own, so a background process has to
 # stay alive for the theme to remain visible. This starts exactly one, replacing
@@ -33,6 +40,13 @@ _aula_f87_themes() {
 _aula_f87_pidfile()   { print -r -- "$AULA_F87_STATE_DIR/theme.pid" }
 _aula_f87_themefile() { print -r -- "$AULA_F87_STATE_DIR/current-theme" }
 _aula_f87_logfile()   { print -r -- "$AULA_F87_STATE_DIR/theme.log" }
+_aula_f87_settingsfile() { print -r -- "$AULA_F87_STATE_DIR/current-settings" }
+
+# The remembered settings, one name=value per line.
+_aula_f87_saved_settings() {
+    local file="$(_aula_f87_settingsfile)"
+    [[ -r "$file" ]] && print -r -- "$(<"$file")"
+}
 
 # The remembered theme, falling back to the default.
 _aula_f87_current_theme() {
@@ -75,6 +89,7 @@ useKeyTheme() {
     local bin="$(_aula_f87_bin)"
     local theme="" brightness="$AULA_F87_DEFAULT_BRIGHTNESS"
     local reactive=1 action="start" arg
+    local -a settings
 
     for arg in "$@"; do
         case "$arg" in
@@ -86,6 +101,8 @@ useKeyTheme() {
             --stop)         action="stop" ;;
             --off)          action="off" ;;
             --help|-h)      action="help" ;;
+            --params)       action="params" ;;
+            --?*=*)         settings+=("${arg#--}") ;;
             *)
                 print -u2 "useKeyTheme: unknown option '$arg' (try --help)"
                 return 2
@@ -101,7 +118,8 @@ useKeyTheme() {
 
     case "$action" in
         help)
-            print "useKeyTheme [--theme=NAME] [--brightness=1-100] [--no-reactive]"
+            print "useKeyTheme [--theme=NAME] [--brightness=1-100] [--no-reactive] [--SETTING=VALUE ...]"
+            print "useKeyTheme [--theme=NAME] --params    # list a theme's settings"
             print "useKeyTheme --list | --status | --stop | --off"
             print ""
             print "With no arguments it restarts the current theme ($(_aula_f87_current_theme)) in reactive mode."
@@ -117,6 +135,8 @@ useKeyTheme() {
             local pid
             if pid="$(_aula_f87_running_pid)"; then
                 print "running: $(_aula_f87_current_theme) (pid $pid)"
+                local saved="$(_aula_f87_saved_settings)"
+                [[ -n "$saved" ]] && print "settings: ${saved//$'\n'/ }"
             else
                 print "not running (current theme: $(_aula_f87_current_theme))"
             fi
@@ -135,8 +155,17 @@ useKeyTheme() {
             ;;
     esac
 
-    # No --theme given: keep using whatever is current.
-    [[ -z "$theme" ]] && theme="$(_aula_f87_current_theme)"
+    if [[ "$action" == params ]]; then
+        "$bin" --theme "${theme:-$(_aula_f87_current_theme)}" --params
+        return
+    fi
+
+    # No --theme given: keep using whatever is current, with its settings
+    # (new ones are added after, so they win).
+    if [[ -z "$theme" ]]; then
+        theme="$(_aula_f87_current_theme)"
+        settings=(${(f)"$(_aula_f87_saved_settings)"} "${settings[@]}")
+    fi
 
     if ! _aula_f87_themes | grep -qx -- "$theme"; then
         print -u2 "useKeyTheme: unknown theme '$theme'"
@@ -144,12 +173,28 @@ useKeyTheme() {
         return 2
     fi
 
+    # Keep only the last value given for each setting.
+    local -A seen
+    local -a unique
+    local index name
+    for (( index = ${#settings}; index > 0; index-- )); do
+        name="${${settings[index]%%=*}//_/-}"
+        (( ${+seen[$name]} )) && continue
+        seen[$name]=1
+        unique=("${settings[index]}" "${unique[@]}")
+    done
+    settings=("${unique[@]}")
+
     mkdir -p "$AULA_F87_STATE_DIR"
     _aula_f87_stop
 
     local -a cmd
     cmd=("$bin" --theme "$theme" --brightness "$brightness" --duration 0)
     (( reactive )) && cmd+=(--reactive)
+    local setting
+    for setting in "${settings[@]}"; do
+        cmd+=(--set "$setting")
+    done
 
     nohup "${cmd[@]}" >"$(_aula_f87_logfile)" 2>&1 &
     local pid=$!
@@ -166,6 +211,12 @@ useKeyTheme() {
         sed 's/^/  /' "$(_aula_f87_logfile)" >&2
         rm -f "$(_aula_f87_pidfile)"
         return 1
+    fi
+    # Remembered only once the run starts, so a bad setting is not replayed.
+    if (( ${#settings} )); then
+        print -rl -- "${settings[@]}" > "$(_aula_f87_settingsfile)"
+    else
+        rm -f "$(_aula_f87_settingsfile)"
     fi
 
     if (( reactive )); then
@@ -187,6 +238,7 @@ _useKeyTheme() {
         '--status[show what is running]' \
         '--stop[stop the running theme]' \
         '--off[stop and turn lights off]' \
+        '--params[list the theme settings]' \
         '--help[show usage]'
 }
 compdef _useKeyTheme useKeyTheme 2>/dev/null
