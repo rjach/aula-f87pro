@@ -9,7 +9,7 @@ a small CLI for sending RGB data to the F87 Pro. The original handles solid
 colours, breathing, and pywal sync on Linux. This fork adds:
 
 - 22 animated themes, each computed per key from its real position on the board
-- `pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage` and `halo`: themes that light the board to whatever the Mac is playing (macOS)
+- `pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage`, `halo` and `matrix`: themes that light the board to whatever the Mac is playing (macOS)
 - `--reactive`, which lights up a ripple from each key you press (macOS)
 - macOS support through `hidapi`, with the Input Monitoring setup documented
 - `--preview`, which draws any theme in your terminal so you don't need the keyboard
@@ -90,7 +90,7 @@ aula-f87pro --theme dusk --brightness 60   # dimmer
 aula-f87pro --theme tide --duration 30     # stop after 30 seconds
 aula-f87pro --theme reactor --reactive     # reacts to typing (macOS)
 aula-f87pro --theme pulse                  # reacts to system sound (macOS)
-aula-f87pro --theme blaze                  # also: waterfall, monsoon, core, voltage, halo
+aula-f87pro --theme blaze                  # also: waterfall, monsoon, core, voltage, halo, matrix
 aula-f87pro --theme nebula --preview       # show in the terminal, no keyboard needed
 ```
 
@@ -104,7 +104,7 @@ aula-f87pro --theme nebula --preview       # show in the terminal, no keyboard n
 | `inferno`   | Turbulent, white-hot fire rising up the board. |
 | `spectrum`  | A smooth rainbow sweeping diagonally. |
 | `synthwave` | Neon magenta and cyan bands with a bright sweep passing over them. |
-| `matrix`    | Green code rain with bright leading characters. |
+| `matrix`    | Green code rain that falls to the music. Each column follows the band under it (bass in the middle, treble at the edges): loud bands fall faster with longer, brighter trails, bass lifts the green glow, and every beat drops a burst of fresh streaks with a green flash. With no sound it is the classic code rain. |
 | `voltage`   | White-blue electric arcs across a dark board, charged by the music. Each of the three arcs follows one part of the spectrum (bass, mids, treble) and burns as bright and thick as that band is loud, loudness speeds them up, treble sets the crackle, bass charges the field, and every beat fires a lightning bolt with a board-wide flash. With no sound the arcs sweep at an even pace. |
 | `supernova` | A spinning rainbow galaxy with shockwaves bursting from a white-hot core. |
 | `forge`     | Typing is the hammer. Each keypress strikes hot and throws sparks, and steady typing heats the board to white-hot. When you're not typing it plays a fire show of its own. Pair it with `--reactive`. |
@@ -140,7 +140,7 @@ white-hot at the bed. Left alone, it plays a show: flames churn up from the bott
 wanders the board throwing sparks, and a bright wave rises every few seconds.
 It pauses while you type and comes back 2.5 seconds after you stop.
 
-### Sound-reactive mode (`pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage`, `halo`)
+### Sound-reactive mode (`pulse`, `blaze`, `waterfall`, `monsoon`, `core`, `voltage`, `halo`, `matrix`)
 
 These themes listen to the Mac's audio output: music, videos, games, anything
 that plays sound. It doesn't use the microphone. A small Swift helper
