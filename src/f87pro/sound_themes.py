@@ -811,6 +811,148 @@ class VoltageTheme(AudioTheme):
 
 
 # --------------------------------------------------------------------------
+# matrix
+# --------------------------------------------------------------------------
+
+class _Streak:
+    """An extra drop of code rain falling once down one column."""
+
+    __slots__ = ("column", "head", "speed")
+
+    def __init__(self, column: int, head: float, speed: float):
+        self.column = column
+        self.head = head
+        self.speed = speed
+
+
+class MatrixTheme(AudioTheme):
+    """
+    Green code rain falling to the music.
+
+    Every column is the band under it (bass in the middle, treble at the
+    edges): a loud band makes its columns fall faster, with longer and
+    brighter trails, so the rain takes the shape of the song. Bass lifts the
+    green glow behind the rain, and every beat drops a burst of fresh
+    streaks down the board with a green flash.
+
+    In silence it is the original matrix rain. Under --reactive each key
+    press drops a streak from the key you hit.
+    """
+
+    name = "matrix"
+    description = "Green code rain falling to your Mac's sound: bands speed the rain, beats drop streaks"
+
+    _HEAD = hex_to_rgb("#d9ffe6")
+    _BRIGHT = hex_to_rgb("#31ff7a")
+    _MID = hex_to_rgb("#0f9c3f")
+    _FLOOR_COLOR = hex_to_rgb("#04160a")
+
+    _FALL_SPEED = 5.2          # rows per second, before per-column variation
+    #: Spread of per-column fall speeds. Without this every column shares one
+    #: period and the whole board repeats exactly, which reads as a looping
+    #: texture rather than rain.
+    _SPEED_SPREAD = 0.55
+    _TRAIL_LENGTH = 4.2        # rows
+    _HEAD_LENGTH = 0.7         # rows counted as the bright head
+    #: Cycle longer than the board so gaps appear between drops.
+    _CYCLE = 13.0
+
+    #: At full band level a column falls (1 + surge) times faster. Speed is
+    #: integrated into each head's position so a change never makes it jump.
+    _SPEED_SURGE = 1.8
+    #: With music a column's trail length and brightness follow its band,
+    #: never fully out, so quiet passages still read as rain.
+    _MUSIC_TRAIL_FLOOR = 2.0
+    _MUSIC_TRAIL_RANGE = 4.0
+    _MUSIC_GLOW_FLOOR = 0.45
+    _MUSIC_GLOW_RANGE = 0.75
+    #: Lifts quiet bands, so soft parts of a mix still show.
+    _BAND_CURVE = 0.7
+    #: Bass lights the floor toward the trail green, so the board breathes.
+    _FIELD_CHARGE = 0.3
+
+    _BEAT_STREAKS = 4
+    _STREAK_SPEED = 14.0
+    _MAX_STREAKS = 24
+    _FLASH = 0.25
+    _FLASH_DECAY_TIME = 0.12
+    _SEED = 1999
+
+    def _reset_scene(self) -> None:
+        self._random = random.Random(self._SEED)
+        # Each column falls on its own offset and at its own speed, so the
+        # rain is neither a solid bar nor a pattern that repeats as a whole.
+        self._heads = [_stable_jitter(0, column) * self._CYCLE
+                       for column in range(KEYBOARD_COLUMNS)]
+        self._speeds = [
+            self._FALL_SPEED * (1.0 + (_stable_jitter(1, column) - 0.5) * self._SPEED_SPREAD)
+            for column in range(KEYBOARD_COLUMNS)
+        ]
+        self._streaks: List[_Streak] = []
+        self._flash = 0.0
+
+    def _apply_press(self, row: int, column: int) -> None:
+        self._add_streak(column, float(row))
+
+    def _step_scene(self, now: float, dt: float) -> None:
+        if self._tracker.take_beat():
+            self._flash = 1.0
+            columns = self._random.sample(range(KEYBOARD_COLUMNS), self._BEAT_STREAKS)
+            for column in columns:
+                self._add_streak(column, 0.0)
+
+        for column in range(KEYBOARD_COLUMNS):
+            surge = self._with_music(0.0, self._SPEED_SURGE * self._column_level(column))
+            self._heads[column] = (
+                self._heads[column] + self._speeds[column] * (1.0 + surge) * dt
+            ) % self._CYCLE
+        self._flash *= math.exp(-dt / self._FLASH_DECAY_TIME)
+
+        for streak in self._streaks:
+            streak.head += streak.speed * dt
+        self._streaks = [streak for streak in self._streaks
+                         if streak.head - self._TRAIL_LENGTH <= _BOTTOM_ROW]
+
+    def _add_streak(self, column: int, head: float) -> None:
+        if len(self._streaks) >= self._MAX_STREAKS:
+            self._streaks.pop(0)
+        self._streaks.append(_Streak(column, head, self._STREAK_SPEED))
+
+    def _column_level(self, column: int) -> float:
+        """Level of the band under this column: bass in the middle, treble at the edges."""
+        spread = abs(column / (KEYBOARD_COLUMNS - 1) - 0.5) * 2
+        return self._band_at(spread) ** self._BAND_CURVE
+
+    def _rain_color(self, behind: float, trail: float, glow: float) -> RGB:
+        """Colour of a key `behind` rows above a falling head, black when outside the trail."""
+        if behind < 0.0 or behind > trail:
+            return (0, 0, 0)
+        if behind <= self._HEAD_LENGTH:
+            return self._HEAD
+        decay = 1.0 - (behind - self._HEAD_LENGTH) / (trail - self._HEAD_LENGTH)
+        base = tuple(int(_lerp(self._MID[i], self._BRIGHT[i], decay)) for i in range(3))
+        return scale_brightness(base, (0.25 + decay * 0.75) * glow)
+
+    def _render_key(self, row: int, column: int, elapsed: float) -> RGB:
+        level = self._column_level(column)
+        trail = self._with_music(self._TRAIL_LENGTH,
+                                 self._MUSIC_TRAIL_FLOOR + self._MUSIC_TRAIL_RANGE * level)
+        glow = self._with_music(1.0, self._MUSIC_GLOW_FLOOR + self._MUSIC_GLOW_RANGE * level)
+
+        color = self._rain_color(self._heads[column] - row, trail, glow)
+        for streak in self._streaks:
+            if streak.column == column:
+                lit = self._rain_color(streak.head - row, self._TRAIL_LENGTH, 1.0)
+                color = tuple(max(color[i], lit[i]) for i in range(3))
+
+        # Never fall below the resting glow, so no key looks dead.
+        charge = self._with_music(0.0, self._FIELD_CHARGE * self._band_mean(BASS_BANDS))
+        floor = tuple(int(_lerp(self._FLOOR_COLOR[i], self._MID[i], charge)) for i in range(3))
+        color = tuple(max(floor[i], color[i]) for i in range(3))
+        return _add_light(color, self._BRIGHT, self._FLASH * self._flash)
+
+
+# --------------------------------------------------------------------------
 # halo
 # --------------------------------------------------------------------------
 

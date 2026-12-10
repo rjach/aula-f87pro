@@ -12,6 +12,7 @@ from f87pro.sound_themes import (
     BlazeTheme,
     CoreTheme,
     HaloTheme,
+    MatrixTheme,
     MonsoonTheme,
     VoltageTheme,
     WaterfallTheme,
@@ -19,7 +20,8 @@ from f87pro.sound_themes import (
 from f87pro.themes import THEMES
 
 WINDOW = 1 / 60
-SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme, VoltageTheme, HaloTheme)
+SOUND_THEMES = (BlazeTheme, WaterfallTheme, MonsoonTheme, CoreTheme, VoltageTheme, HaloTheme,
+                MatrixTheme)
 
 
 def _levels(loudness, bass=None, rest=None):
@@ -275,3 +277,34 @@ def test_halo_idle_keeps_a_beat_of_its_own():
     theme.color_at(0, 0, 0.0)
     _frame(theme, 0.85)
     assert theme._halos
+
+
+def test_matrix_beats_drop_streaks():
+    theme = MatrixTheme()
+    elapsed = _feed(theme, _levels(0.2, bass=0.05, rest=0.1), 0.0, 1.0)
+    theme._streaks.clear()
+    _feed(theme, _levels(0.3, bass=0.6, rest=0.1), elapsed, WINDOW * 2)
+    assert theme._streaks
+
+
+def test_matrix_loud_columns_fall_faster():
+    def distance_fallen(level):
+        theme = MatrixTheme()
+        elapsed = _feed(theme, _levels(0.3), 0.0, 2.0)
+        start = list(theme._heads)
+        # Half a second keeps every column's fall shorter than one cycle,
+        # so the wrap-around can be undone with a modulo.
+        _feed(theme, _levels(level), elapsed, 0.5)
+        return sum((after - before) % MatrixTheme._CYCLE
+                   for before, after in zip(start, theme._heads))
+    assert distance_fallen(0.6) > distance_fallen(0.02) * 1.2
+
+
+@pytest.mark.parametrize("band_range", (range(0, 3), range(3, 8), range(8, BAND_COUNT)))
+def test_matrix_reacts_to_every_part_of_the_spectrum(band_range):
+    def frame_after(level):
+        theme = MatrixTheme()
+        bands = tuple(level if index in band_range else 0.05 for index in range(BAND_COUNT))
+        elapsed = _feed(theme, AudioLevels(0.3, bands), 0.0, 2.0)
+        return _frame(theme, elapsed)
+    assert frame_after(0.7) != frame_after(0.05)

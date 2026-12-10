@@ -17,6 +17,7 @@ from .sound_themes import (
     BlazeTheme,
     CoreTheme,
     HaloTheme,
+    MatrixTheme,
     MonsoonTheme,
     VoltageTheme,
     WaterfallTheme,
@@ -425,53 +426,6 @@ class SynthwaveTheme(Theme):
         scan = math.exp(-(distance * distance) / (2 * self._SCAN_WIDTH ** 2))
 
         return scale_brightness(base, self._FLOOR + 0.4 + scan * self._SCAN_BOOST)
-
-
-class MatrixTheme(Theme):
-    """Green code rain: bright heads falling down the board, trails behind."""
-
-    name = "matrix"
-    description = "Green code rain falling down the board with bright heads"
-    frames_per_second = 45
-
-    _HEAD = hex_to_rgb("#d9ffe6")
-    _BRIGHT = hex_to_rgb("#31ff7a")
-    _MID = hex_to_rgb("#0f9c3f")
-    _FLOOR_COLOR = hex_to_rgb("#04160a")
-
-    _FALL_SPEED = 5.2          # rows per second, before per-column variation
-    #: Spread of per-column fall speeds. Without this every column shares one
-    #: period and the whole board repeats exactly, which reads as a looping
-    #: texture rather than rain.
-    _SPEED_SPREAD = 0.55
-    _TRAIL_LENGTH = 4.2        # rows
-    _HEAD_LENGTH = 0.7         # rows counted as the bright head
-    #: Cycle longer than the board so gaps appear between drops.
-    _CYCLE = 13.0
-
-    def color_at(self, row: int, column: int, elapsed: float) -> RGB:
-        # Each column falls on its own offset and at its own speed, so the rain
-        # is neither a solid bar nor a pattern that repeats as a whole.
-        offset = _stable_jitter(0, column) * self._CYCLE
-        speed = self._FALL_SPEED * (
-            1.0 + (_stable_jitter(1, column) - 0.5) * self._SPEED_SPREAD
-        )
-        head_position = (elapsed * speed + offset) % self._CYCLE
-
-        # Distance from this key up to the falling head.
-        behind = head_position - row
-
-        if behind < 0.0 or behind > self._TRAIL_LENGTH:
-            return self._FLOOR_COLOR
-
-        if behind <= self._HEAD_LENGTH:
-            return self._HEAD
-
-        decay = 1.0 - (behind - self._HEAD_LENGTH) / (self._TRAIL_LENGTH - self._HEAD_LENGTH)
-        base = tuple(int(_lerp(self._MID[i], self._BRIGHT[i], decay)) for i in range(3))
-        # Never fall below the resting glow, so no key looks dead.
-        return tuple(max(self._FLOOR_COLOR[i], int(base[i] * (0.25 + decay * 0.75)))
-                     for i in range(3))
 
 
 class SupernovaTheme(Theme):

@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Theme.reactive_bubble_colors` sets the colours of keystroke bubbles.
 
 ### Changed
+- `matrix` now reacts to the Mac's sound: each column follows the band
+  under it, so loud bands fall faster with longer, brighter trails, bass
+  lifts the green glow, and beats drop bursts of fresh streaks. In silence
+  it keeps its original code rain.
 - `voltage` now reacts to the Mac's sound: one arc per part of the
   spectrum (bass, mids, treble) lit by its band, loudness speeds the arcs,
   treble drives the crackle, bass charges the field, and beats strike
